@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -10,9 +9,10 @@ namespace AngryKoala.Services
     public sealed class ServiceInspectorEditorWindow : EditorWindow
     {
         private readonly List<ServiceData> _services = new();
-        private IReadOnlyDictionary<Type, IService> _servicesByType;
+        private readonly List<KeyValuePair<Type, IService>> _registeredServices = new();
 
         private bool _autoRefreshEnabled = true;
+        private bool _verboseEnabled;
         private double _nextAutoRefreshTime;
 
         private Vector2 _scroll;
@@ -47,12 +47,12 @@ namespace AngryKoala.Services
         private void OnEnable()
         {
             _autoRefreshEnabled = EditorPrefs.GetBool(_autoRefreshPref, true);
+            _verboseEnabled = EditorPrefs.GetBool(ServiceLocator.VerboseEditorPrefKey, false);
             _nextAutoRefreshTime = EditorApplication.timeSinceStartup + _autoRefreshInterval;
 
             ServiceLocator.OnServiceRegistered += HandleServiceRegistered;
             ServiceLocator.OnServiceDeregistered += HandleServiceDeregistered;
 
-            RefreshReflection();
             SetServices();
 
             EditorApplication.update += OnEditorUpdate;
@@ -79,25 +79,6 @@ namespace AngryKoala.Services
             window.Show();
         }
 
-        private void RefreshReflection()
-        {
-            try
-            {
-                Type serviceLocatorType = typeof(ServiceLocator);
-
-                FieldInfo servicesByTypeField =
-                    serviceLocatorType.GetField("_servicesByType", BindingFlags.NonPublic | BindingFlags.Static);
-
-                _servicesByType = servicesByTypeField != null
-                    ? servicesByTypeField.GetValue(null) as IReadOnlyDictionary<Type, IService>
-                    : null;
-            }
-            catch
-            {
-                _servicesByType = null;
-            }
-        }
-
         private void OnEditorUpdate()
         {
             if (!_autoRefreshEnabled || !Application.isPlaying)
@@ -116,124 +97,62 @@ namespace AngryKoala.Services
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)
         {
-            if (state == PlayModeStateChange.EnteredPlayMode)
+            switch (state)
             {
-                SetServices();
-                Repaint();
-            }
-            else if (state == PlayModeStateChange.ExitingPlayMode)
-            {
-                _services.Clear();
-                Repaint();
+                case PlayModeStateChange.EnteredPlayMode:
+                    // The locator clears its events at the start of every Play session.
+                    ServiceLocator.OnServiceRegistered -= HandleServiceRegistered;
+                    ServiceLocator.OnServiceDeregistered -= HandleServiceDeregistered;
+                    ServiceLocator.OnServiceRegistered += HandleServiceRegistered;
+                    ServiceLocator.OnServiceDeregistered += HandleServiceDeregistered;
+
+                    SetServices();
+                    Repaint();
+                    break;
+
+                case PlayModeStateChange.ExitingPlayMode:
+                    _services.Clear();
+                    Repaint();
+                    break;
             }
         }
 
         private void SetServices()
         {
-            _services.RemoveAll(serviceData => serviceData.ServiceInstance == null);
+            _services.Clear();
 
             if (!Application.isPlaying)
             {
                 return;
             }
 
-            if (_servicesByType == null)
-            {
-                return;
-            }
+            ServiceLocator.GetRegisteredServices(_registeredServices);
 
-            foreach (KeyValuePair<Type, IService> pair in _servicesByType)
+            foreach (KeyValuePair<Type, IService> pair in _registeredServices)
             {
-                IService service = pair.Value;
-                if (service == null)
-                {
-                    continue;
-                }
-
-                int existing = _services.FindIndex(e => ReferenceEquals(e.ServiceInstance, service));
-                if (existing >= 0)
-                {
-                    _services[existing] = GetServiceData(service, pair.Key);
-                }
-                else
-                {
-                    _services.Add(GetServiceData(service, pair.Key));
-                }
-            }
-
-            for (int i = _services.Count - 1; i >= 0; i--)
-            {
-                if (!IsServiceRegistered(_services[i].ServiceInstance, _servicesByType))
-                {
-                    _services.RemoveAt(i);
-                }
+                _services.Add(GetServiceData(pair.Key, pair.Value));
             }
         }
 
-        private ServiceData GetServiceData(IService service, Type explicitType = null)
+        private ServiceData GetServiceData(Type type, IService service)
         {
-            Type type = explicitType ?? InferServiceInterfaceType(service);
-            Object unityObject = ExtractUnityObject(service);
-
-            string implementationName = service.GetType().FullName;
-
             return new ServiceData
             {
                 ServiceType = type,
-                ServiceInstance = service,
-                ImplementationName = implementationName,
-                UnityObject = unityObject
+                ImplementationName = service.GetType().FullName,
+                UnityObject = ExtractUnityObject(service)
             };
         }
 
-        private static bool IsServiceRegistered(IService service, IReadOnlyDictionary<Type, IService> services)
+        private void HandleServiceRegistered(Type type, IService service)
         {
-            foreach (KeyValuePair<Type, IService> keyValuePair in services)
-            {
-                if (ReferenceEquals(keyValuePair.Value, service))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private void HandleServiceRegistered(IService service)
-        {
-            if (service == null)
-            {
-                return;
-            }
-
-            ServiceData data = GetServiceData(service);
-
-            int index = _services.FindIndex(e => ReferenceEquals(e.ServiceInstance, service));
-            if (index >= 0)
-            {
-                _services[index] = data;
-            }
-            else
-            {
-                _services.Add(data);
-            }
-
+            SetServices();
             Repaint();
         }
 
-        private void HandleServiceDeregistered(IService service)
+        private void HandleServiceDeregistered(Type type, IService service)
         {
-            if (service == null)
-            {
-                return;
-            }
-
-            int index = _services.FindIndex(e => ReferenceEquals(e.ServiceInstance, service));
-            if (index >= 0)
-            {
-                _services.RemoveAt(index);
-            }
-
+            SetServices();
             Repaint();
         }
 
@@ -317,6 +236,20 @@ namespace AngryKoala.Services
                 }
 
                 GUILayout.FlexibleSpace();
+
+                bool verboseEnabled = GUILayout.Toggle(
+                    _verboseEnabled,
+                    "Verbose",
+                    EditorStyles.toolbarButton,
+                    GUILayout.Width(80f));
+
+                if (verboseEnabled != _verboseEnabled)
+                {
+                    _verboseEnabled = verboseEnabled;
+
+                    EditorPrefs.SetBool(ServiceLocator.VerboseEditorPrefKey, _verboseEnabled);
+                    ServiceLocator.Verbose = _verboseEnabled;
+                }
 
                 bool autoRefreshEnabled = GUILayout.Toggle(
                     _autoRefreshEnabled,
@@ -490,38 +423,9 @@ namespace AngryKoala.Services
             return unityObject;
         }
 
-        private static Type InferServiceInterfaceType(IService service)
-        {
-            if (service == null)
-            {
-                return typeof(IService);
-            }
-
-            Type type = service.GetType();
-            Type[] interfaces = type.GetInterfaces();
-
-            for (int i = 0; i < interfaces.Length; i++)
-            {
-                Type candidate = interfaces[i];
-                if (candidate == typeof(IService))
-                {
-                    continue;
-                }
-
-                if (typeof(IService).IsAssignableFrom(candidate))
-                {
-                    return candidate;
-                }
-            }
-
-            return typeof(IService);
-        }
-
         private struct ServiceData
         {
             public Type ServiceType;
-
-            public IService ServiceInstance;
 
             public string ImplementationName;
 
