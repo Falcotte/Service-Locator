@@ -1,130 +1,99 @@
-# Service Locator
+# Angry Koala Services
 
-A lightweight, extensible Service Locator architecture for Unity that enables clean registration, retrieval, and visualization of runtime services.
+A static service registry for Unity. A service registers under an interface, and consumers resolve it by that interface. The module is one part of the AngryKoala module set and has no dependencies on other modules.
 
-This system is designed for projects that require centralized service management, editor-time inspection, and automatic registration/deregistration of services.
+**Use it for**
 
----
+- Asking a system for something, for example `IAudioService` or `ISaveService`.
+- Telling one system to do something, for example `IAudioService.PlaySound(clip)`.
 
-## ✨ Features
+**Do not use it for**
 
-### Generic Service Locator
+- Announcing that something happened. Publish a signal on the SignalBus instead.
+- Dependency injection. The locator has no container, no scopes and no constructor injection.
+- More than one instance per interface. Registering a second live service under the same interface is refused.
 
-* Type-safe registration and retrieval of services.
+## Install
 
-* Prevents duplicate registration and logs conflicts clearly.
+Add the package to the project's `Packages/manifest.json`:
 
-### Base Service Class
-
-* Simplifies setup for MonoBehaviours that act as services.
-
-* Supports auto-registration and clean deregistration.
-
-### Service Inspector Window
-
-* Custom EditorWindow to visualize registered services at runtime.
-
-* Auto-refreshing live view of all active services.
-
-* "Ping" button to locate service instances in the Hierarchy.
-
----
-
-## 🧩 Architecture Overview
-
-### Core Components
-
-#### ```IService```
-
-Defines the base interface that all services must implement:
-
-```
-public interface IService
-{
-    void Register();
-    void Deregister();
-}
+```json
+"com.angrykoala.services": "https://github.com/Falcotte/Service-Locator.git?path=/Assets/Services#v2.0.0"
 ```
 
-Every service is expected to self-register and deregister using these methods
+Unity does not resolve git dependencies between packages. Each AngryKoala module must be listed in the project's own `manifest.json`.
 
-#### ```BaseService<T>```
+Minimum Unity version: 6000.3 (from `package.json`). Developed and tested on Unity 6000.6.
 
-A generic abstract MonoBehaviour that implements `IService` and provides automatic registration logic:
+## Public interface
 
-```
-public abstract class BaseService<T> : MonoBehaviour, IService where T : IService
-{
-    [SerializeField] private bool _autoRegister = true;
-
-    protected virtual void Awake()
-    {
-        if (_autoRegister)
-        {
-            Register();
-        }
-    }
-
-    public void Register() => ServiceLocator.Register<T>(this);
-    public void Deregister() => ServiceLocator.Deregister<T>(this);
-}
-```
-
-This allows you to simply inherit from `BaseService<T>` and have your service automatically appear in the locator
-
-#### ```ServiceLocator```
-
-A static class that maintains a global dictionary of registered services:
-
-```
+```csharp
 public static class ServiceLocator
 {
-    private static readonly Dictionary<Type, IService> _servicesByType = new();
+    // Logs registration and deregistration lines. Follows the Service Inspector toggle in the Editor. Off in player builds unless set in code.
+    public static bool Verbose { get; set; }
 
-    public static void Register<T>(IService service);
-    public static void Deregister<T>(IService service);
-    
-    public static T Get<T>() where T : IService;
+    // Raised after a service is registered. Arguments: the type it is registered as, and the service.
+    public static event Action<Type, IService> OnServiceRegistered;
+
+    // Raised after a service is removed. Arguments: the type it was registered as, and the service.
+    public static event Action<Type, IService> OnServiceDeregistered;
+
+    // Registers the service as T. Throws ArgumentNullException for null. A live service already registered as T is kept and a warning is logged.
+    public static void Register<T>(T service) where T : class, IService;
+
+    // Removes the service only if it is the instance registered as T. Throws ArgumentNullException for null.
+    public static void Deregister<T>(T service) where T : class, IService;
+
+    // Returns the service registered as T. Logs an error and returns null if there is none.
+    public static T Get<T>() where T : class, IService;
+
+    // Returns true and the service if one is registered as T. Returns false without logging otherwise.
+    public static bool TryGet<T>(out T service) where T : class, IService;
+
+    // Returns true if a service is registered as T.
+    public static bool IsRegistered<T>() where T : class, IService;
+
+    // Calls back at once if a service is registered as T, otherwise once when one registers. Throws ArgumentNullException for null.
+    public static void WhenRegistered<T>(Action<T> callback) where T : class, IService;
+
+    // Clears the list and fills it with every registered service and the type it is registered as. Destroyed services are left out.
+    public static void GetRegisteredServices(List<KeyValuePair<Type, IService>> results);
+}
+
+public interface IService
+{
+    // Registers this instance as its service type. Called by the service itself.
+    void Register();
+
+    // Removes this instance from the locator. Called by the service itself.
+    void Deregister();
+}
+
+public abstract class BaseService<T> : MonoBehaviour, IService where T : class, IService
+{
+    // When true (the default), Awake registers this component. Set in the Inspector.
+    protected bool _autoRegister = true;
+
+    // Registers this component when _autoRegister is true. Override it and call base.Awake().
+    protected virtual void Awake();
+
+    // Registers this component as T. Logs an error if it does not implement T.
+    public void Register();
+
+    // Deregisters this component if it is the instance registered as T.
+    public void Deregister();
+
+    // Deregisters this component. Override it and call base.OnDestroy().
+    protected virtual void OnDestroy();
 }
 ```
 
-* Raises events on registration and deregistration.
+## Example
 
-* Logs all registration activity for easier debugging.
+A service interface, a service component, and a consumer that resolves the service once in `Start`.
 
-* Provides a safe lookup API with warnings for unregistered service requests
-
-#### ```ServiceInspectorEditorWindow```
-
-A Unity Editor tool to **inspect**, **refresh**, and **ping** all registered services in play mode.
-
-Features:
-
-* Toolbar with manual and automatic refresh toggle.
-
-* Responsive table layout showing:
-
-  * Service type
-
-  * Implementation type
-
-  * Actions (e.g., Ping button)
-
-* Visual feedback for empty states (no services/editor not in play mode)
-
-Open it via:
-
-```
-Menu → Angry Koala → Services → Service Inspector
-```
-
----
-
-## 🧠 Usage Example
-
-### 1. Create a Custom Service
-
-```
+```csharp
 using AngryKoala.Services;
 using UnityEngine;
 
@@ -133,59 +102,82 @@ public interface IAudioService : IService
     void PlaySound(AudioClip clip);
 }
 
-public class AudioService : BaseService<IAudioService>, IAudioService
+public sealed class AudioService : BaseService<IAudioService>, IAudioService
 {
     public void PlaySound(AudioClip clip)
     {
-        Debug.Log($"Playing {clip.name}");
+        AudioSource.PlayClipAtPoint(clip, Vector3.zero);
+    }
+}
+
+public sealed class Player : MonoBehaviour
+{
+    [SerializeField] private AudioClip _jumpClip;
+
+    private IAudioService _audioService;
+
+    private void Start()
+    {
+        _audioService = ServiceLocator.Get<IAudioService>();
+    }
+
+    private void Jump()
+    {
+        _audioService.PlaySound(_jumpClip);
     }
 }
 ```
 
-### 2. Register Automatically
+Use `TryGet` when the service may legitimately be missing:
 
-Attach your service script (e.g., `AudioService`) to a GameObject in your scene.
-If `_autoRegister` is checked, it will be registered automatically on `Awake()`.
-
-### 3. Retrieve Anywhere
-
-```
-var audioService = ServiceLocator.Get<IAudioService>();
-audioService?.PlaySound(someClip);
+```csharp
+if (ServiceLocator.TryGet(out IAudioService audioService))
+{
+    audioService.PlaySound(_jumpClip);
+}
 ```
 
-### 4. Inspect in Editor
+Use `WhenRegistered` to act once the service exists, whether it already does or registers later:
 
-While in Play Mode, open:
-
-```
-Menu → Angry Koala → Services → Service Inspector
+```csharp
+ServiceLocator.WhenRegistered<IAudioService>(audioService => audioService.PlaySound(_jumpClip));
 ```
 
-You’ll see all currently registered services in a structured table.
+## Rules
 
----
+- A service registers in `Awake`, and its `Awake` does not touch other services.
+- Resolve services in `Start` or later, or use `WhenRegistered`. All services have registered by then.
+- A subclass that overrides `Awake` or `OnDestroy` must call the base method. A `private OnDestroy` in a subclass hides the base method, so the service never deregisters.
+- `Get` on a missing service logs an error. Use `TryGet` when the service may be missing, including in `OnDisable` and `OnDestroy` during shutdown.
+- A duplicate registration is refused with a warning. The first service stays.
+- A destroyed Unity service is treated as missing. Its slot can be taken by a new service.
+- `WhenRegistered` callbacks run once. A waiting callback is dropped only when its target is a destroyed Unity object. A lambda that captures locals is not detected, so it is kept.
+- On registration, `OnServiceRegistered` is raised first, then the waiting `WhenRegistered` callbacks run.
+- An exception in an event handler or in a waiting callback is logged and does not stop the others. A callback that `WhenRegistered` calls at once is not wrapped: its exception reaches the caller.
+- Reloading a scene that holds a service works: the old service deregisters before the new one registers.
+- The locator's static state is reset at the start of every Play session, so it works with domain reload disabled.
+- Tests deregister the services they register in teardown. The reset method is internal to the module.
 
-## 🧱 Extending the System
+## Logging
 
-You can safely extend the system by:
+- Errors and warnings are always logged.
+- Routine registration lines are logged only when `ServiceLocator.Verbose` is on.
+- In the Editor, the Verbose toggle in the Service Inspector toolbar sets `Verbose` and is remembered in EditorPrefs.
+- In player builds `Verbose` is off unless code sets it.
 
-* Creating custom editor visualizations using `_servicesByType`.
+## Service Inspector
 
-* Adding new events or debug tools tied to `OnServiceRegistered`/`OnServiceDeregistered`.
+Open it from **Angry Koala > Services > Service Inspector**. It works in Play Mode only.
 
-* Implementing service interfaces to enforce project-wide contracts.
+It lists each registered service with:
 
----
+- The interface it is registered as.
+- The implementation type.
+- A Ping button that selects the service's GameObject in the Hierarchy. The button is disabled for services that are not Unity objects.
 
-## 🪲 Debugging Tips
+The toolbar has Refresh, a Verbose toggle, and an Auto-refresh toggle. Auto-refresh is on by default and remembered in EditorPrefs.
 
-* If a service doesn’t appear in the inspector:
+## Requirements
 
-  * Ensure `_autoRegister` is enabled or call `Register()` manually.
-
-  * Verify the service implements `IService` correctly.
-
-* Duplicate registration logs a warning but doesn’t overwrite the existing service.
-
-* The inspector only works **in play mode**.
+- No other AngryKoala modules and no UPM packages.
+- Tests need `com.unity.test-framework`.

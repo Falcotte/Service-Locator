@@ -1,0 +1,10 @@
+{
+    "name": "com.angrykoala.services",
+    "version": "2.0.0",
+    "displayName": "Angry Koala Services",
+    "description": "A static service registry for Unity: services register under an interface, consumers resolve them by that interface.",
+    "unity": "6000.3",
+    "author": {
+        "name": "Angry Koala"
+    }
+}
