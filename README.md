@@ -13,6 +13,12 @@ A static service registry for Unity. A service registers under an interface, and
 - Dependency injection. The locator has no container, no scopes and no constructor injection.
 - More than one instance per interface. Registering a second live service under the same interface is refused.
 
+## Requirements
+
+- Unity 6000.3 or later, as declared in `package.json`.
+- No other AngryKoala modules and no UPM packages.
+- Tests need `com.unity.test-framework`.
+
 ## Install
 
 Add the package to the project's `Packages/manifest.json`:
@@ -23,7 +29,9 @@ Add the package to the project's `Packages/manifest.json`:
 
 Unity does not resolve git dependencies between packages. Each AngryKoala module must be listed in the project's own `manifest.json`.
 
-Minimum Unity version: 6000.3 (from `package.json`). Developed and tested on Unity 6000.6.
+## Scene setup
+
+`ServiceLocator` is static. Add the components that implement your services to their owning scenes. Derive each from `BaseService<T>` and implement its service interface `T`.
 
 ## Public interface
 
@@ -143,20 +151,24 @@ Use `WhenRegistered` to act once the service exists, whether it already does or 
 ServiceLocator.WhenRegistered<IAudioService>(audioService => audioService.PlaySound(_jumpClip));
 ```
 
-## Rules
+<a id="rules"></a>
+
+## Lifecycle
 
 - A service registers in `Awake`, and its `Awake` does not touch other services.
 - Resolve services in `Start` or later, or use `WhenRegistered`. All services have registered by then.
 - A subclass that overrides `Awake` or `OnDestroy` must call the base method. A `private OnDestroy` in a subclass hides the base method, so the service never deregisters.
-- `Get` on a missing service logs an error. Use `TryGet` when the service may be missing, including in `OnDisable` and `OnDestroy` during shutdown.
-- A duplicate registration is refused with a warning. The first service stays.
 - A destroyed Unity service is treated as missing. Its slot can be taken by a new service.
 - `WhenRegistered` callbacks run once. A waiting callback is dropped only when its target is a destroyed Unity object. A lambda that captures locals is not detected, so it is kept.
 - On registration, `OnServiceRegistered` is raised first, then the waiting `WhenRegistered` callbacks run.
-- An exception in an event handler or in a waiting callback is logged and does not stop the others. A callback that `WhenRegistered` calls at once is not wrapped: its exception reaches the caller.
 - Reloading a scene that holds a service works: the old service deregisters before the new one registers.
 - The locator's static state is reset at the start of every Play session, so it works with domain reload disabled.
-- Tests deregister the services they register in teardown. The reset method is internal to the module.
+
+## Errors
+
+- `Get` on a missing service logs an error. Use `TryGet` when the service may be missing, including in `OnDisable` and `OnDestroy` during shutdown.
+- A duplicate registration is refused with a warning. The first service stays.
+- An exception in an event handler or in a waiting callback is logged and does not stop the others. A callback that `WhenRegistered` calls at once is not wrapped: its exception reaches the caller.
 
 ## Logging
 
@@ -177,7 +189,10 @@ It lists each registered service with:
 
 The toolbar has Refresh, a Verbose toggle, and an Auto-refresh toggle. Auto-refresh is on by default and remembered in EditorPrefs.
 
-## Requirements
+## Tests
 
-- No other AngryKoala modules and no UPM packages.
-- Tests need `com.unity.test-framework`.
+For a Git package install, include `com.angrykoala.services` in `testables` in the project manifest. Run `ServiceLocatorTests` in Edit Mode and `BaseServiceTests` in Play Mode. Deregister test services in teardown. The reset method is internal.
+
+## Verified platforms
+
+The Game Development Template uses this package in the Unity 6000.6.4f1 Editor. Device behavior is unverified.
