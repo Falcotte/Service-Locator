@@ -120,6 +120,37 @@ namespace AngryKoala.Services.Tests
         }
 
         [UnityTest]
+        public IEnumerator WhenRegistered_FindsReplacementInstalledWhileRemovingDestroyedService()
+        {
+            UnmanagedPlayModeTestService original = Create<UnmanagedPlayModeTestService>();
+            original.Register();
+            Object.Destroy(original.gameObject);
+            yield return null;
+
+            UnmanagedPlayModeTestService replacement = Create<UnmanagedPlayModeTestService>();
+            ServiceLocator.OnServiceDeregistered += (_, instance) =>
+            {
+                if (ReferenceEquals(instance, original))
+                {
+                    replacement.Register();
+                }
+            };
+
+            int calls = 0;
+            IPlayModeTestService received = null;
+            ServiceLocator.WhenRegistered<IPlayModeTestService>(service =>
+            {
+                calls++;
+                received = service;
+            });
+
+            Assert.That(received, Is.SameAs(replacement));
+            replacement.Deregister();
+            replacement.Register();
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [UnityTest]
         public IEnumerator WhenRegistered_SkipsDestroyedSubscriber()
         {
             PlayModeTestSubscriber destroyedSubscriber = Create<PlayModeTestSubscriber>();
