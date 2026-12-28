@@ -129,6 +129,13 @@ namespace AngryKoala.Services
                 }
 
                 Remove(type, registeredService);
+
+                // Deregistration handlers may have registered a replacement before Remove returned.
+                if (_servicesByType.TryGetValue(type, out IService replacement) && !IsDestroyed(replacement))
+                {
+                    service = (T)replacement;
+                    return true;
+                }
             }
 
             service = null;
